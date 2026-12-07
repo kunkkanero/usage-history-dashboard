@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Usage History Dashboard</title>
+  <script src="https://cdn.jsdelivr.net/npm/echarts@5.5.0/dist/echarts.min.js"></script>
+  <style>
+    :root { color-scheme: dark; --bg:#0b1020; --panel:#111827; --line:#1f2937; --text:#e5e7eb; --muted:#9ca3af; --accent:#60a5fa; }
+    * { box-sizing:border-box; }
+    body { margin:0; background:var(--bg); color:var(--text); font:14px/1.5 "Segoe UI",system-ui,sans-serif; }
+    header { padding:20px 24px; border-bottom:1px solid var(--line); display:flex; gap:16px; align-items:center; flex-wrap:wrap; }
+    h1 { font-size:20px; margin:0; }
+    input, button { background:#0f172a; color:var(--text); border:1px solid var(--line); border-radius:8px; padding:8px 10px; }
+    button { cursor:pointer; background:#1d4ed8; border-color:#3b82f6; }
+    button:hover { opacity:.9; }
+    main { padding:20px; display:grid; gap:18px; }
+    .kpis { display:grid; grid-template-columns:repeat(auto-fit,minmax(180px,1fr)); gap:14px; }
+    .card { background:var(--panel); border:1px solid var(--line); border-radius:14px; padding:18px; }
+    .kpi small { display:block; color:var(--muted); margin-bottom:6px; }
+    .kpi strong { font-size:28px; }
+    .grid { display:grid; grid-template-columns:1fr 1fr; gap:18px; }
+    .chart { height:360px; }
+    .tablewrap { max-height:460px; overflow:auto; }
+    table { width:100%; border-collapse:collapse; }
+    th,td { border-bottom:1px solid var(--line); padding:9px 8px; text-align:left; white-space:nowrap; }
+    .source { color:var(--muted); font-size:12px; }
+    @media (max-width:900px) { .grid { grid-template-columns:1fr; } }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Usage History Dashboard</h1>
+    <input id="start" type="date"><input id="end" type="date">
+    <button onclick="load()">刷新</button>
+    <button onclick="showWorkspace()">数据源</button>
+    <span id="source" class="source"></span>
+  </header>
+  <main>
+    <section class="kpis" id="kpis"></section>
+    <section class="grid">
+      <div class="card"><div id="trend" class="chart"></div></div>
+      <div class="card"><div id="stack" class="chart"></div></div>
+      <div class="card"><div id="category" class="chart"></div></div>
+      <div class="card"><div id="social" class="chart"></div></div>
+    </section>
+    <section class="card">
+      <h3>逐日明细</h3>
+      <div class="tablewrap"><table id="table"><thead><tr><th>日期</th><th>活动</th><th>主要分类</th><th>QQ本人</th><th>微信本人</th><th>Ditto</th></tr></thead><tbody></tbody></table></div>
+    </section>
+    <section class="card" id="workspaceCard" hidden>
+      <h3>数据源配置</h3>
+      <p class="source">填写本地 JSON 路径。软件只读取你指定的摘要文件，不扫描微信/QQ原始库，不联网上传。</p>
+      <div id="fields"></div>
+      <button onclick="saveWorkspace()">保存</button>
+      <button onclick="hideWorkspace()">关闭</button>
+    </section>
+  </main>
+<script>
+const labels = {
+  manictime_daily:"ManicTime 逐日活动 JSON", manictime_monthly:"ManicTime 月度 JSON",
+  qq_summary:"QQ 摘要 JSON", wechat_summary:"微信摘要 JSON",
+  ditto_summary:"Ditto 摘要 JSON", summary:"全局摘要 JSON", reports_dir:"报告目录"
+};
+let trend, stack, category, social;
+async function load() {
+  const params = new URLSearchParams({start:start.value,end:end.value});
+  const res = await fetch('/api/dashboard?'+params);
+  const data = await res.json();
+  start.value = data.start; end.value = data.end;
+  renderKpis(data.aggregate, data.sources);
+  renderCharts(data.rows);
+  renderTable(data.rows);
+}
+function renderKpis(a, sources) {
+  const items = [['活动天数', `${a.active_days} / ${a.days}`],['活动时长', `${a.activity_hours.toFixed(1)} h`],
+    ['QQ本人消息', a.qq_self],['微信本人消息', a.wechat_self],['Ditto粘贴', a.ditto_clips]];
+  kpis.innerHTML = items.map(([k,v])=>`<div class="card kpi"><small>${k}</small><strong>${v}</strong></div>`).join('');
+  source.textContent = Object.entries(sources).map(([k,v])=>`${labels[k]}:${v?'已加载':'未配置'}`).join(' · ');
+}
+function renderCharts(rows) {
+  const dates = rows.map(r=>r.date);
+  const hours = rows.map(r=>r.activity_hours);
+  if (!trend) { trend = echarts.init(trendEl); stack=echarts.init(stackEl); category=echarts.init(categoryEl); social=echarts.init(socialEl); addEventListener('resize',()=>Object.values([trend,stack,category,social]).forEach(c=>c.resize())); }
+  trend.setOption({title:{text:'每日活动时长',textStyle:{color:'#e5e7eb'}},tooltip:{trigger:'axis'},grid:{left:50,right:20,top:40,bottom:50},
+    xAxis:{type:'category',data:dates,axisLabel:{rotate:45}},yAxis:{type:'value'},series:[{type:'line',data:hours,smooth:true,areaStyle:{}}]});
+  const cats = {};
+  rows.forEach(r=>Object.entries(r.categories||{}).forEach(([k,v])=>cats[k]=(cats[k]||0)+v));
+  const names=Object.keys(cats), values=Object.values(cats);
+  category.setOption({title:{text:'活动分类占比',textStyle:{color:'#e5e7eb'}},tooltip:{trigger:'item'},
+    series:[{type:'pie',radius:['40%','70%'],data:names.map((n,i)=>({name:n,value:Math.round(values[i]*100)/100}))}]});
+  const qq=rows.map(r=>r.qq_self), wx=rows.map(r=>r.wechat_self), ditto=rows.map(r=>r.ditto_clips);
+  social.setOption({title:{text:'社交与粘贴',textStyle:{color:'#e5e7eb'}},tooltip:{trigger:'axis'},legend:{textStyle:{color:'#e5e7eb'}},
+    xAxis:{type:'category',data:dates,axisLabel:{rotate:45}},yAxis:{type:'value'},series:[{name:'QQ本人',type:'bar',stack:'s',data:qq},{name:'微信本人',type:'bar',stack:'s',data:wx},{name:'Ditto',type:'line',data:ditto}]});
+  stack.setOption({title:{text:'活动强度热力',textStyle:{color:'#e5e7eb'}},tooltip:{},grid:{left:60,right:20,top:40,bottom:60},
+    xAxis:{type:'category',data:dates,axisLabel:{show:false}},yAxis:{type:'category',data:['强度']},
+    visualMap:{min:0,max:Math.max(...hours,1),calculable:false,orient:'horizontal',left:'center',bottom:0,inRange:{color:['#1e3a8a','#60a5fa','#fbbf24']}},
+    series:[{type:'heatmap',data:dates.map((d,i)=>[i,0,hours[i]])}]});
+}
+function renderTable(rows) {
+  document.querySelector('#table tbody').innerHTML = rows.map(r=>{
+    const cats = Object.entries(r.categories||{}).sort((a,b)=>b[1]-a[1]).slice(0,3).map(([k,v])=>`${k} ${v}h`).join(', ');
+    return `<tr><td>${r.date}</td><td>${r.activity_hours}h</td><td>${cats}</td><td>${r.qq_self}</td><td>${r.wechat_self}</td><td>${r.ditto_clips}</td></tr>`;
+  }).join('');
+}
+async function showWorkspace() {
+  const data = await (await fetch('/api/workspace')).json();
+  fields.innerHTML = Object.entries(labels).map(([k,label])=>`<label style="display:block;margin:8px 0"><span class="source">${label}</span><input style="width:100%" id="${k}" value="${data[k]||''}"></label>`).join('');
+  workspaceCard.hidden = false;
+}
+function hideWorkspace(){workspaceCard.hidden=true}
+async function saveWorkspace() {
+  const config={}; Object.entries(labels).forEach(([k])=>config[k]=document.getElementById(k).value);
+  await fetch('/api/workspace',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(config)});
+  workspaceCard.hidden=true; load();
+}
+const trendEl=document.getElementById('trend'),stackEl=document.getElementById('stack'),categoryEl=document.getElementById('category'),socialEl=document.getElementById('social');
+load();
+</script>
+</body>
+</html>
