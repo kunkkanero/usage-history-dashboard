@@ -2,8 +2,6 @@
 
 本地优先的个人用量与复盘可视化仪表盘。它不扫描微信/QQ原始数据库，不做截图内容识别，也不上传数据；只读取你已经生成的脱敏摘要 JSON。
 
-![Dashboard](docs/screenshots/dashboard.png)
-
 ## 功能
 
 - 每日/每周活动时长趋势
@@ -62,5 +60,5 @@ MIT
 
 ## 开源发布
 
-本项目尚未发布。你同意后再创建 GitHub 仓库并推送。
+仓库：[kunkkanero/usage-history-dashboard](https://github.com/kunkkanero/usage-history-dashboard)
 
